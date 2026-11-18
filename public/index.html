@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ResumeMatch AI</title>
+  <meta name="description" content="Compare your resume with a job description: match score, missing skills, improved bullet points and a tailored cover letter.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/skills.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <div class="brand">🎯 ResumeMatch <span>AI</span></div>
+      <button id="sample" class="btn ghost">Try a sample</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="intro">
+      <h1>How well does your resume fit the job?</h1>
+      <p>Get a match score, missing skills, stronger bullet points and a tailored cover letter in seconds.</p>
+    </section>
+
+    <section class="inputs">
+      <div class="card">
+        <div class="card-head">
+          <h2>1 · Your resume</h2>
+          <label class="btn small" for="file">📎 Upload PDF / DOCX / TXT</label>
+          <input id="file" type="file" accept=".pdf,.docx,.txt,.md" hidden>
+        </div>
+        <div id="drop" class="drop">
+          <textarea id="resume" placeholder="Upload a file, drop it here, or paste your resume text…"></textarea>
+        </div>
+        <div class="hint" id="resumeHint">0 words</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>2 · Job description</h2></div>
+        <textarea id="job" placeholder="Paste the full job description…"></textarea>
+        <div class="hint" id="jobHint">0 words</div>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button id="analyze" class="btn primary big">Analyze match</button>
+      <p class="privacy">🔒 Nothing is stored. Text is sent only to the AI model to create your report.</p>
+    </div>
+
+    <section id="results" class="results" hidden>
+      <div class="card score-card">
+        <div class="ring" id="ring"><span id="scoreNum">0</span><small>%</small></div>
+        <div>
+          <div class="eyebrow">Keyword match</div>
+          <h3 id="scoreLabel">—</h3>
+          <p id="scoreText" class="muted"></p>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h3>✅ Skills you have <span class="count" id="matchedCount"></span></h3>
+          <div id="matched" class="chips"></div>
+        </div>
+        <div class="card">
+          <h3>❌ Skills the job wants <span class="count" id="missingCount"></span></h3>
+          <div id="missing" class="chips"></div>
+        </div>
+      </div>
+
+      <div class="card" id="aiCard">
+        <div class="ai-head">
+          <h3>🤖 AI review</h3>
+          <span id="aiModel" class="muted small-text"></span>
+        </div>
+        <div id="aiBody"></div>
+      </div>
+
+      <div class="card" id="letterCard" hidden>
+        <div class="ai-head">
+          <h3>✉️ Cover letter</h3>
+          <button class="btn small" data-copy="letterText">Copy</button>
+        </div>
+        <div id="letterText" class="letter"></div>
+      </div>
+
+      <div class="actions row">
+        <button id="letter" class="btn">✉️ Write cover letter</button>
+        <button id="download" class="btn">⬇️ Download report</button>
+        <button id="print" class="btn">🖨️ Print / save PDF</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">Built with free open AI models via OpenRouter · Runs on Cloudflare</footer>
+
+  <dialog id="accessDialog" class="dialog">
+    <form id="accessForm" method="dialog">
+      <h3>Access code</h3>
+      <p>This tool is private. Enter the access code to continue.</p>
+      <input id="accessInput" type="password" required autocomplete="current-password">
+      <p id="accessError" class="error" hidden>Wrong code, try again.</p>
+      <button class="btn primary" type="submit">Continue</button>
+    </form>
+  </dialog>
+</body>
+</html>
