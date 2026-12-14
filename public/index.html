@@ -4,59 +4,78 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ResumeMatch AI</title>
-  <meta name="description" content="Compare your resume with a job description: match score, missing skills, improved bullet points and a tailored cover letter.">
+  <meta name="description" content="Compare your resume with a job description: match score, missing skills, improved bullet points, a tailored cover letter, and a humanizer that makes your writing sound natural and ATS-safe.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
   <link rel="stylesheet" href="/style.css">
   <script src="/skills.js" defer></script>
+  <script src="/humanize.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-row">
-      <div class="brand">🎯 ResumeMatch <span>AI</span></div>
+      <a class="brand" href="#match">🎯 ResumeMatch <span>AI</span></a>
+      <nav class="tabs" role="tablist" aria-label="Tools">
+        <a class="tab" role="tab" href="#match" data-view="match">Match</a>
+        <a class="tab" role="tab" href="#humanize" data-view="humanize">Humanizer <span class="new">new</span></a>
+      </nav>
       <button id="sample" class="btn ghost">Try a sample</button>
     </div>
   </header>
 
-  <main class="wrap">
+  <!-- ===================== MATCH ===================== -->
+  <main class="wrap view" id="view-match">
     <section class="intro">
       <h1>How well does your resume fit the job?</h1>
-      <p>Get a match score, missing skills, stronger bullet points and a tailored cover letter in seconds.</p>
+      <p>Match score, missing skills, stronger bullet points and a cover letter. Then run it all through the humanizer.</p>
+      <ol class="steps"><li>Add your resume</li><li>Paste the job</li><li>Analyze &amp; polish</li></ol>
     </section>
 
     <section class="inputs">
       <div class="card">
         <div class="card-head">
-          <h2>1 · Your resume</h2>
-          <label class="btn small" for="file">📎 Upload PDF / DOCX / TXT</label>
-          <input id="file" type="file" accept=".pdf,.docx,.txt,.md" hidden>
+          <h2><span class="num">1</span> Your resume</h2>
+          <div class="head-actions">
+            <label class="btn small" for="file">📎 Upload</label>
+            <input id="file" type="file" accept=".pdf,.docx,.txt,.md" hidden>
+            <button class="btn small icon" data-clear="resume" title="Clear" aria-label="Clear resume">✕</button>
+          </div>
         </div>
         <div id="drop" class="drop">
-          <textarea id="resume" placeholder="Upload a file, drop it here, or paste your resume text…"></textarea>
+          <textarea id="resume" placeholder="Upload a PDF / DOCX / TXT, drop it here, or paste your resume text…"></textarea>
+          <div class="drop-overlay">Drop your resume file</div>
         </div>
-        <div class="hint" id="resumeHint">0 words</div>
+        <div class="hint-row"><span class="hint" id="resumeHint">0 words</span><span class="hint" id="resumeCount"></span></div>
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>2 · Job description</h2></div>
-        <textarea id="job" placeholder="Paste the full job description…"></textarea>
-        <div class="hint" id="jobHint">0 words</div>
+        <div class="card-head">
+          <h2><span class="num">2</span> Job description</h2>
+          <div class="head-actions">
+            <button class="btn small icon" data-clear="job" title="Clear" aria-label="Clear job description">✕</button>
+          </div>
+        </div>
+        <textarea id="job" placeholder="Paste the full job description, including requirements…"></textarea>
+        <div class="hint-row"><span class="hint" id="jobHint">0 words</span><span class="hint" id="jobCount"></span></div>
       </div>
     </section>
 
     <div class="actions">
       <button id="analyze" class="btn primary big">Analyze match</button>
-      <p class="privacy">🔒 Nothing is stored. Text is sent only to the AI model to create your report.</p>
+      <p class="privacy"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to run · 🔒 Nothing is stored. Text is sent only to the AI model to create your report.</p>
     </div>
 
     <section id="results" class="results" hidden>
-      <div class="card score-card">
-        <div class="ring" id="ring"><span id="scoreNum">0</span><small>%</small></div>
-        <div>
-          <div class="eyebrow">Keyword match</div>
-          <h3 id="scoreLabel">—</h3>
-          <p id="scoreText" class="muted"></p>
+      <div class="score-row">
+        <div class="card score-card">
+          <div class="ring" id="ring"><span id="scoreNum">0</span><small>%</small></div>
+          <div>
+            <div class="eyebrow">Keyword match</div>
+            <h3 id="scoreLabel">—</h3>
+            <p id="scoreText" class="muted"></p>
+          </div>
         </div>
+        <div class="card check-card" id="writingCheck"></div>
       </div>
 
       <div class="grid2">
@@ -81,8 +100,12 @@
       <div class="card" id="letterCard" hidden>
         <div class="ai-head">
           <h3>✉️ Cover letter</h3>
-          <button class="btn small" data-copy="letterText">Copy</button>
+          <div class="head-actions">
+            <button class="btn small" data-humanize="letterText" data-kind="cover_letter">✨ Humanize</button>
+            <button class="btn small" data-copy="letterText">Copy</button>
+          </div>
         </div>
+        <div id="letterBadge"></div>
         <div id="letterText" class="letter"></div>
       </div>
 
@@ -94,7 +117,76 @@
     </section>
   </main>
 
+  <!-- ===================== HUMANIZER ===================== -->
+  <main class="wrap view" id="view-humanize" hidden>
+    <section class="intro">
+      <h1>Make it sound like you, and read cleanly by ATS</h1>
+      <p>Finds chatbot phrasing and formatting that trips up applicant tracking systems, then fixes it without changing your facts.</p>
+    </section>
+
+    <section class="inputs">
+      <div class="card">
+        <div class="card-head">
+          <h2>Your text</h2>
+          <div class="head-actions">
+            <select id="hKind" class="select" aria-label="Type of text">
+              <option value="resume">Full resume</option>
+              <option value="bullets">Bullet points</option>
+              <option value="summary">Summary</option>
+              <option value="cover_letter">Cover letter</option>
+              <option value="general">Other (LinkedIn, email)</option>
+            </select>
+            <button class="btn small icon" data-clear="hInput" title="Clear" aria-label="Clear text">✕</button>
+          </div>
+        </div>
+        <div class="editor">
+          <div id="hMirror" class="mirror" aria-hidden="true"></div>
+          <textarea id="hInput" spellcheck="true" placeholder="Paste a resume, bullet points, summary or cover letter…&#10;&#10;Problem phrases are highlighted as you type."></textarea>
+        </div>
+        <div class="hint-row">
+          <span class="hint" id="hHint">0 words</span>
+          <span class="hint"><button class="link" id="hFromResume">Load my resume</button></span>
+        </div>
+        <div class="h-actions">
+          <button id="hQuick" class="btn">⚡ Quick fix <span class="muted small-text">instant</span></button>
+          <button id="hAI" class="btn primary">✨ AI rewrite</button>
+          <label class="check"><input type="checkbox" id="hUseJob" checked> Keep job keywords</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Writing check</h2>
+          <span class="legend"><mark class="hl-ai">AI tell</mark> <mark class="hl-ats">ATS issue</mark></span>
+        </div>
+        <div id="hMeters" class="meters"></div>
+        <div id="hFindings" class="findings"><p class="empty-note">Paste some text to see what to fix.</p></div>
+      </div>
+    </section>
+
+    <section id="hOutCard" class="card out-card" hidden>
+      <div class="ai-head">
+        <h3 id="hOutTitle">Rewritten</h3>
+        <div class="head-actions">
+          <span id="hOutModel" class="muted small-text"></span>
+          <button class="btn small" id="hCompare">Compare</button>
+          <button class="btn small" id="hUse">Use as input</button>
+          <button class="btn small" id="hToResume" hidden>Send to resume</button>
+          <button class="btn small" data-copy="hOutput">Copy</button>
+        </div>
+      </div>
+      <div id="hKeywordNote"></div>
+      <div id="hOutput" class="letter"></div>
+      <div id="hDiff" class="diff" hidden></div>
+      <div id="hChanges"></div>
+    </section>
+
+    <p class="note">ℹ️ ATS software parses keywords and layout; it doesn't run AI detectors. Recruiters, though, notice chatbot phrasing. The humanizer handles both, and never invents experience. Review every change before you use it.</p>
+  </main>
+
   <footer class="wrap footer">Built with free open AI models via OpenRouter · Runs on Cloudflare</footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <dialog id="accessDialog" class="dialog">
     <form id="accessForm" method="dialog">

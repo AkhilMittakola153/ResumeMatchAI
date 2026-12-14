@@ -5,7 +5,12 @@ Compare a resume with a job description and get:
 - **Keyword match score** with the skills you have and the skills the job wants (instant, runs in your browser)
 - **AI review**: fit score, strengths, gaps, keywords to add, a tailored summary, stronger bullet points and likely interview questions
 - **Cover letter** written from your real resume content
+- **Humanizer** tab: highlights chatbot phrasing (based on Wikipedia's *Signs of AI writing* catalog) and ATS-unfriendly formatting as you type, then fixes it
+  - **Quick fix** (instant, in the browser): straight quotes, plain bullets, no emoji/Markdown/tables, plain words for "utilized", "spearheaded", "serves as"…
+  - **AI rewrite** (`POST /api/humanize`): rewrites structure without inventing facts, keeps job keywords, and warns if any skill keyword was lost
 - Export the report as **Markdown** or **Print / save as PDF**
+
+> ATS software parses keywords and layout; it doesn't run AI detectors. The humanizer cleans up both the formatting parsers trip on and the phrasing recruiters notice.
 
 Runs on **Cloudflare Workers** with free open models from [OpenRouter](https://openrouter.ai). Nothing is stored.
 

@@ -4,8 +4,22 @@
 const $ = (id) => document.getElementById(id);
 const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
 const CODE_KEY = "resumematch.accessCode";
-let lastAnalysis = null;   // { instant, ai, model }
+const LIMITS = { resume: 15000, job: 8000, hInput: 12000 };   // must match src/worker.js
+let lastAnalysis = null;   // { instant, ai, model, letter }
 let busy = false;
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+function setLoading(btn, on, text) {
+  btn.disabled = on;
+  btn.classList.toggle("loading", on);
+  if (text) btn.textContent = text;
+}
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const words = (s) => (s.trim() ? s.trim().split(/\s+/).length : 0);
@@ -94,6 +108,7 @@ async function handleFile(file) {
     if (!text) throw new Error("No text found. It may be a scanned image; paste the text instead.");
     $("resume").value = text;
     updateHints();
+    $("resume").dispatchEvent(new Event("input"));
     hint.textContent = `✅ ${file.name} · ${words(text)} words (you can edit the text)`;
   } catch (e) {
     hint.innerHTML = `<span class="error">⚠️ ${esc(e.message)}</span>`;
@@ -166,6 +181,7 @@ function renderInstant(m) {
   const target = m.score;
   const tick = () => { shown = Math.min(target, shown + 3); ring.style.setProperty("--p", shown); $("scoreNum").textContent = shown; if (shown < target) requestAnimationFrame(tick); };
   tick();
+  setTimeout(() => { shown = target; ring.style.setProperty("--p", target); $("scoreNum").textContent = target; }, 900);  // in case rAF is throttled
   $("scoreLabel").textContent = label;
   $("scoreLabel").style.color = color;
   $("scoreText").textContent = m.jobSkillCount
@@ -191,11 +207,13 @@ function renderAI(ai, model) {
     html += `<div class="section"><h4>🔑 Keywords to add (only if true for you)</h4><div class="chips">${chips(ai.missing_keywords, "neutral", "")}</div></div>`;
   }
   if (ai.summary) {
-    html += `<div class="section"><h4>📝 Tailored summary</h4><div class="summary-box"><span id="summaryText">${esc(ai.summary)}</span>
+    html += `<div class="section"><h4>📝 Tailored summary <button class="btn small" data-humanize="summaryText" data-kind="summary">✨ Humanize</button></h4>
+             <div class="summary-box"><span id="summaryText">${esc(ai.summary)}</span>
              <button class="btn small" data-copy="summaryText">Copy</button></div></div>`;
   }
   if (ai.improved_bullets.length) {
-    html += `<div class="section"><h4>✨ Stronger bullet points</h4>` + ai.improved_bullets.map((b, i) => `
+    html += `<span id="allBullets" hidden>${esc(ai.improved_bullets.map((b) => "- " + b.improved).join("\n"))}</span>`;
+    html += `<div class="section"><h4>✨ Stronger bullet points <button class="btn small" data-humanize="allBullets" data-kind="bullets">✨ Humanize all</button></h4>` + ai.improved_bullets.map((b, i) => `
       <div class="bullet-pair">${b.original ? `<div class="before">${esc(b.original)}</div>` : ""}
         <div class="after"><span id="bullet${i}">${esc(b.improved)}</span><button class="btn small" data-copy="bullet${i}">Copy</button></div>
       </div>`).join("") + `</div>`;
@@ -215,23 +233,21 @@ function renderAIError(message) {
 const skeleton = () => `<div class="skeleton" style="width:60%"></div><div class="skeleton"></div><div class="skeleton" style="width:85%"></div><div class="skeleton" style="width:70%"></div><p class="muted small-text">Asking the AI… this can take 10–30 seconds.</p>`;
 
 // ======================= server calls =======================
-async function callApi(mode) {
+async function callApi(path, payload) {
   const headers = { "content-type": "application/json" };
   if (getCode()) headers["x-access-code"] = getCode();
-  const res = await fetch("/api/analyze", {
-    method: "POST", headers,
-    body: JSON.stringify({ resume: $("resume").value, job: $("job").value, mode }),
-  });
+  const res = await fetch(path, { method: "POST", headers, body: JSON.stringify(payload) });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.code === "ACCESS") { setCode(""); askForCode(true); throw new Error(data.error); }
   if (!res.ok) throw new Error(data.error || `Server error (HTTP ${res.status})`);
   return data;
 }
+const callAnalyze = (mode) => callApi("/api/analyze", { resume: $("resume").value, job: $("job").value, mode });
 
 async function runAI() {
   $("aiBody").innerHTML = skeleton();
   try {
-    const { result, model } = await callApi("analysis");
+    const { result, model } = await callAnalyze("analysis");
     lastAnalysis.ai = result;
     lastAnalysis.model = model;
     renderAI(result, model);
@@ -243,45 +259,235 @@ async function runAI() {
 async function analyze() {
   const resume = $("resume").value.trim();
   const job = $("job").value.trim();
-  if (words(resume) < 30) { alertHint("resumeHint", "Add your resume first (at least a few lines)."); return; }
-  if (words(job) < 15) { alertHint("jobHint", "Paste the full job description."); return; }
+  if (words(resume) < 30) { alertHint("resumeHint", "Add your resume first (at least a few lines)."); $("resume").focus(); return; }
+  if (words(job) < 15) { alertHint("jobHint", "Paste the full job description."); $("job").focus(); return; }
   if (busy) return;
   busy = true;
-  $("analyze").disabled = true;
-  $("analyze").textContent = "Analyzing…";
+  setLoading($("analyze"), true, "Analyzing…");
   lastAnalysis = { instant: instantMatch(resume, job), ai: null, model: "" };
   $("results").hidden = false;
   $("letterCard").hidden = true;
+  $("letter").textContent = "✉️ Write cover letter";
   renderInstant(lastAnalysis.instant);
+  renderWritingCheck(resume);
   $("results").scrollIntoView({ behavior: "smooth", block: "start" });
   await runAI();
   busy = false;
-  $("analyze").disabled = false;
-  $("analyze").textContent = "Analyze again";
+  setLoading($("analyze"), false, "Analyze again");
 }
 
 async function writeLetter() {
   const btn = $("letter");
-  btn.disabled = true;
-  btn.textContent = "Writing…";
+  setLoading(btn, true, "Writing…");
   $("letterCard").hidden = false;
+  $("letterBadge").innerHTML = "";
   $("letterText").innerHTML = skeleton();
+  $("letterCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
   try {
-    const { result } = await callApi("cover_letter");
+    const { result } = await callAnalyze("cover_letter");
     $("letterText").textContent = result;
     lastAnalysis.letter = result;
+    $("letterBadge").innerHTML = badgesFor(Humanizer.scan(result, "cover_letter"));
   } catch (e) {
     $("letterText").innerHTML = `<p class="error">⚠️ ${esc(e.message)}</p>`;
   }
-  btn.disabled = false;
-  btn.textContent = "✉️ Rewrite cover letter";
+  setLoading(btn, false, "✉️ Rewrite cover letter");
 }
 
 function alertHint(id, msg) { $(id).innerHTML = `<span class="error">⚠️ ${esc(msg)}</span>`; }
 
+function countLabel(id) {
+  const n = $(id).value.length, max = LIMITS[id];
+  if (n < max * 0.8) return ["", false];
+  return [`${n.toLocaleString()} / ${max.toLocaleString()} characters${n > max ? " (extra will be cut)" : ""}`, n > max];
+}
 function updateHints() {
-  $("resumeHint").textContent = `${words($("resume").value)} words`;
-  $("jobHint").textContent = `${words($("job").value)} words`;
+  for (const id of ["resume", "job"]) {
+    $(id + "Hint").textContent = `${words($(id).value)} words`;
+    const [label, over] = countLabel(id);
+    $(id + "Count").textContent = label;
+    $(id + "Count").classList.toggle("over-limit", over);
+  }
+}
+
+// ======================= writing check (uses humanize.js) =======================
+const AI_LEVEL = {
+  none: ["good", "Sounds human"], few: ["good", "Few AI tells"], some: ["warn", "Some AI tells"], high: ["bad", "Many AI tells"],
+};
+const ATS_LEVEL = { clean: ["good", "ATS-clean"], minor: ["warn", "Minor ATS issues"], fix: ["bad", "ATS issues"] };
+
+function badgesFor(s) {
+  const [ac, al] = AI_LEVEL[s.aiLevel], [tc, tl] = ATS_LEVEL[s.atsLevel];
+  return `<div class="badges"><span class="badge ${ac}">${al}${s.aiCount ? ` · ${s.aiCount}` : ""}</span>
+          <span class="badge ${tc}">${tl}${s.atsCount ? ` · ${s.atsCount}` : ""}</span></div>`;
+}
+
+function renderWritingCheck(resume) {
+  const s = Humanizer.scan(resume, "resume");
+  const top = s.findings.slice().sort((a, b) => b.weight * b.matches.length - a.weight * a.matches.length).slice(0, 3);
+  $("writingCheck").innerHTML = `<div class="eyebrow">Resume writing check</div>${badgesFor(s)}
+    <p class="muted small-text" style="margin:0">${top.length ? "Top issues: " + top.map((f) => esc(f.label)).join(", ") + "." : "No chatbot phrasing or ATS formatting problems found."}</p>
+    <button class="btn small" data-humanize="resume" data-kind="resume">✨ Open in Humanizer</button>`;
+}
+
+// ======================= humanizer tab =======================
+let hLast = null;   // { original, text, kind, source }
+let hSource = null; // id of the field the text came from (e.g. "resume")
+
+function sendToHumanizer(text, kind, source) {
+  $("hInput").value = text;
+  $("hKind").value = kind;
+  hSource = source || null;
+  $("hOutCard").hidden = true;
+  location.hash = "#humanize";
+  refreshScan();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function syncMirror() {
+  const ta = $("hInput"), mirror = $("hMirror");
+  const scrollbar = ta.offsetWidth - ta.clientWidth - 2;
+  mirror.style.paddingRight = `${12 + Math.max(0, scrollbar)}px`;
+  mirror.style.height = `${ta.offsetHeight}px`;
+  mirror.scrollTop = ta.scrollTop;
+}
+
+function refreshScan() {
+  const text = $("hInput").value;
+  const kind = $("hKind").value;
+  const n = words(text);
+  const [label, over] = countLabel("hInput");
+  $("hHint").textContent = `${n} words${label ? " · " + label : ""}`;
+  $("hHint").classList.toggle("over-limit", over);
+  if (!text.trim()) {
+    $("hMirror").innerHTML = "";
+    $("hMeters").innerHTML = "";
+    $("hFindings").innerHTML = `<p class="empty-note">Paste some text to see what to fix.</p>`;
+    return;
+  }
+  const s = Humanizer.scan(text, kind);
+  $("hMirror").innerHTML = Humanizer.highlight(text, s.findings) + "\n";
+  syncMirror();
+  const [ac, al] = AI_LEVEL[s.aiLevel], [tc, tl] = ATS_LEVEL[s.atsLevel];
+  $("hMeters").innerHTML = `<div class="meter ${ac}"><div class="eyebrow">Human-sounding</div><b>${al}</b></div>
+    <div class="meter ${tc}"><div class="eyebrow">ATS formatting</div><b>${tl}</b></div>`;
+  if (!s.findings.length) {
+    $("hFindings").innerHTML = `<p class="empty-note">🎉 Nothing to fix. Reads naturally and parses cleanly.</p>`;
+    return;
+  }
+  const order = s.findings.slice().sort((a, b) => (a.group === b.group ? b.weight - a.weight : a.group === "ai" ? -1 : 1));
+  $("hFindings").innerHTML = order.map((f) => {
+    const examples = [...new Set(f.matches.map((m) => m.text.trim().replace(/\s+/g, " ")))].slice(0, 4);
+    const shown = examples.map((e) => `<code>${esc(e.length > 50 ? e.slice(0, 50) + "…" : e)}</code>`).join(" ");
+    return `<div class="finding ${f.group}"><div class="f-head"><span>${esc(f.label)}</span>
+      <span class="muted">${f.matches.length ? "×" + f.matches.length : ""}</span></div>
+      <div class="f-tip">${esc(f.tip)}</div>${shown ? `<div class="f-ex">${shown}</div>` : ""}</div>`;
+  }).join("");
+}
+
+/** Skills from skills.js present in the original but missing from the rewrite. */
+function lostKeywords(before, after) {
+  const a = findSkills(after);
+  return [...findSkills(before)].filter((s) => !a.has(s));
+}
+
+function showOutput(original, result, title, model) {
+  const kind = $("hKind").value;
+  hLast = { original, text: result.text, kind };
+  $("hOutCard").hidden = false;
+  $("hOutTitle").textContent = title;
+  $("hOutModel").textContent = model ? `by ${model}` : "";
+  $("hOutput").textContent = result.text;
+  $("hOutput").hidden = false;
+  $("hDiff").hidden = true;
+  $("hCompare").textContent = "Compare";
+  $("hToResume").hidden = !(hSource === "resume" || kind === "resume");
+  const lost = lostKeywords(original, result.text);
+  const after = Humanizer.scan(result.text, kind);
+  $("hKeywordNote").innerHTML = badgesFor(after) + (lost.length
+    ? `<div class="kw-note bad">⚠️ These keywords from your original are missing now: <b>${lost.map(esc).join(", ")}</b>. Add them back if they're true for you, since ATS matches on them.</div>`
+    : `<div class="kw-note good">✓ All recognised skill keywords from your original are still there.</div>`);
+  $("hChanges").innerHTML = result.changes && result.changes.length
+    ? `<div class="changes"><b>What changed</b><ul>${result.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : "";
+  $("hOutCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function quickFix() {
+  const original = $("hInput").value;
+  if (!original.trim()) { toast("Paste some text first"); return; }
+  const r = Humanizer.quickFix(original);
+  if (!r.changes.length) { toast("Nothing the quick fix can change. Try AI rewrite."); return; }
+  showOutput(original, r, "Quick fix", "");
+}
+
+async function aiRewrite() {
+  const original = $("hInput").value;
+  if (words(original) < 4) { toast("Paste at least a sentence first"); $("hInput").focus(); return; }
+  const btn = $("hAI");
+  setLoading(btn, true, "Rewriting…");
+  $("hOutCard").hidden = false;
+  $("hOutTitle").textContent = "AI rewrite";
+  $("hOutModel").textContent = "";
+  $("hKeywordNote").innerHTML = "";
+  $("hChanges").innerHTML = "";
+  $("hDiff").hidden = true;
+  $("hOutput").hidden = false;
+  $("hOutput").innerHTML = skeleton();
+  try {
+    // apply the safe local fixes first so the model starts from clean formatting
+    const pre = Humanizer.quickFix(original).text;
+    const job = $("hUseJob").checked ? $("job").value : "";
+    const { result, model } = await callApi("/api/humanize", { text: pre, kind: $("hKind").value, job });
+    showOutput(original, result, "AI rewrite", model);
+  } catch (e) {
+    $("hOutput").innerHTML = `<p class="error">⚠️ ${esc(e.message)}</p>`;
+  }
+  setLoading(btn, false, "✨ AI rewrite");
+}
+
+/** Word-level diff (LCS). Falls back to "too long" for very large texts. */
+function diffHtml(a, b) {
+  const A = a.split(/(\s+)/), B = b.split(/(\s+)/);
+  if (A.length * B.length > 4e6) return null;
+  const n = A.length, m = B.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  }
+  let i = 0, j = 0, out = "";
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out += esc(A[i]); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out += /^\s+$/.test(A[i]) ? esc(A[i]) : `<del>${esc(A[i])}</del>`; i++; }
+    else { out += /^\s+$/.test(B[j]) ? "" : `<ins>${esc(B[j])}</ins>`; j++; }
+  }
+  while (i < n) { out += /^\s+$/.test(A[i]) ? esc(A[i]) : `<del>${esc(A[i])}</del>`; i++; }
+  while (j < m) { out += /^\s+$/.test(B[j]) ? esc(B[j]) : `<ins>${esc(B[j])}</ins>`; j++; }
+  return out;
+}
+
+function toggleCompare() {
+  if (!hLast) return;
+  const showing = !$("hDiff").hidden;
+  if (showing) { $("hDiff").hidden = true; $("hOutput").hidden = false; $("hCompare").textContent = "Compare"; return; }
+  const html = diffHtml(hLast.original, hLast.text);
+  if (!html) { toast("Text is too long to compare"); return; }
+  $("hDiff").innerHTML = html;
+  $("hDiff").hidden = false;
+  $("hOutput").hidden = true;
+  $("hCompare").textContent = "Show result";
+}
+
+// ======================= views =======================
+function showView() {
+  const view = location.hash === "#humanize" ? "humanize" : "match";
+  $("view-match").hidden = view !== "match";
+  $("view-humanize").hidden = view !== "humanize";
+  document.querySelectorAll(".tab").forEach((t) => {
+    const on = t.dataset.view === view;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-selected", on);
+  });
+  if (view === "humanize") requestAnimationFrame(syncMirror);
 }
 
 // ======================= report =======================
@@ -358,7 +564,7 @@ function askForCode(wrong) {
 function init() {
   $("resume").addEventListener("input", updateHints);
   $("job").addEventListener("input", updateHints);
-  $("file").onchange = (e) => e.target.files[0] && handleFile(e.target.files[0]);
+  $("file").onchange = (e) => { if (e.target.files[0]) handleFile(e.target.files[0]); e.target.value = ""; };
   const drop = $("drop");
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -370,16 +576,59 @@ function init() {
   $("letter").onclick = writeLetter;
   $("download").onclick = downloadReport;
   $("print").onclick = () => window.print();
-  $("sample").onclick = () => { $("resume").value = SAMPLE_RESUME; $("job").value = SAMPLE_JOB; updateHints(); };
+  $("sample").onclick = () => {
+    $("resume").value = SAMPLE_RESUME; $("job").value = SAMPLE_JOB; updateHints();
+    if (location.hash === "#humanize") sendToHumanizer(SAMPLE_RESUME, "resume", "resume");
+    toast("Sample resume and job loaded");
+  };
   $("accessForm").onsubmit = () => setCode($("accessInput").value.trim());
+
+  // humanizer
+  let scanTimer;
+  $("hInput").addEventListener("input", () => { clearTimeout(scanTimer); scanTimer = setTimeout(refreshScan, 150); });
+  $("hInput").addEventListener("scroll", () => { $("hMirror").scrollTop = $("hInput").scrollTop; });
+  new ResizeObserver(syncMirror).observe($("hInput"));
+  $("hKind").onchange = refreshScan;
+  $("hQuick").onclick = quickFix;
+  $("hAI").onclick = aiRewrite;
+  $("hCompare").onclick = toggleCompare;
+  $("hFromResume").onclick = () => {
+    if (!$("resume").value.trim()) { toast("Your resume box on the Match tab is empty"); return; }
+    sendToHumanizer($("resume").value, "resume", "resume");
+  };
+  $("hUse").onclick = () => { if (hLast) { $("hInput").value = hLast.text; refreshScan(); toast("Result moved to the input"); } };
+  $("hToResume").onclick = () => {
+    if (!hLast) return;
+    $("resume").value = hLast.text; updateHints();
+    toast("Resume updated on the Match tab");
+  };
+
   document.addEventListener("click", (e) => {
-    const id = e.target.dataset && e.target.dataset.copy;
-    if (!id) return;
-    navigator.clipboard.writeText($(id).innerText).then(() => {
-      const old = e.target.textContent; e.target.textContent = "Copied ✓";
-      setTimeout(() => (e.target.textContent = old), 1500);
-    }).catch(() => {});
+    const el = e.target.closest("[data-copy],[data-clear],[data-humanize]");
+    if (!el) return;
+    if (el.dataset.copy) {
+      const src = $(el.dataset.copy);
+      navigator.clipboard.writeText(src.innerText).then(() => toast("Copied to clipboard")).catch(() => toast("Couldn't copy"));
+    } else if (el.dataset.clear) {
+      $(el.dataset.clear).value = "";
+      $(el.dataset.clear).dispatchEvent(new Event("input"));
+      $(el.dataset.clear).focus();
+    } else {
+      const src = $(el.dataset.humanize);
+      const text = "value" in src ? src.value : src.textContent;
+      if (!text.trim()) { toast("Nothing to humanize yet"); return; }
+      sendToHumanizer(text, el.dataset.kind, el.dataset.humanize === "resume" ? "resume" : null);
+    }
   });
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      if (location.hash === "#humanize") aiRewrite(); else analyze();
+    }
+  });
+
+  window.addEventListener("hashchange", showView);
+  showView();
   fetch("/api/config").then((r) => r.json()).then((c) => { if (c.accessCodeRequired && !getCode()) askForCode(false); }).catch(() => {});
   updateHints();
 }
